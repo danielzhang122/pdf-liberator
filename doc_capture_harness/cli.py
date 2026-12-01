@@ -23,6 +23,7 @@ from pathlib import Path
 from . import __version__
 from .config import HarnessConfig, _build, build_config, deep_merge, load_raw, validate
 from .errors import ConfigError, HarnessError, PlatformUnsupported
+from .urls import is_url, url_stem
 
 
 # --------------------------------------------------------------------------- wiring
@@ -98,6 +99,11 @@ def _config_path(args) -> Path | None:
 def _resolve_viewer(raw: dict) -> dict:
     """``viewer.profile: auto`` (the default) -> the reader installed on this machine."""
     v = raw.setdefault("viewer", {})
+    if is_url(str(raw.get("document", {}).get("path") or "")):
+        if v.get("profile", "auto") == "auto":
+            v["profile"] = "browser"
+        # a browser view can show two pages at once; the layout check would pause the run
+        raw.setdefault("capture", {}).setdefault("layout_check", False)
     if v.get("profile", "auto") != "auto":
         return raw
     from .viewers.profiles import detect_installed_profile
@@ -119,7 +125,8 @@ def _resolved_config(run_dir: Path) -> HarnessConfig:
 
 
 def _default_run_dir(cfg: HarnessConfig) -> Path:
-    name = cfg.output.run_name or f"{Path(cfg.document.path).stem}_{time.strftime('%Y%m%d-%H%M%S')}"
+    stem = url_stem(cfg.document.path) if is_url(cfg.document.path or "") else Path(cfg.document.path).stem
+    name = cfg.output.run_name or f"{stem}_{time.strftime('%Y%m%d-%H%M%S')}"
     return Path(cfg.output.root) / name
 
 
@@ -262,9 +269,10 @@ def cmd_calibrate(args) -> int:
     checkpoint = ManualCheckpoint(cfg.manual, estop)
     af, sf = windows_factories(cfg)
     adapter = af(checkpoint, estop)
-    doc = Path(cfg.document.path) if cfg.document.path else Path("unknown")
-    if not cfg.viewer.attach_only and cfg.document.path:
-        adapter.launch(doc.resolve())
+    path = cfg.document.path
+    doc = path if is_url(path or "") else (Path(path) if path else Path("unknown"))
+    if not cfg.viewer.attach_only and path:
+        adapter.launch(doc if isinstance(doc, str) else doc.resolve())
     adapter.attach(doc, cfg.viewer.launch_timeout_s)
     source = sf(adapter)
 
@@ -425,8 +433,8 @@ def build_parser() -> argparse.ArgumentParser:
     def common(sp, with_config=True):
         if with_config:
             sp.add_argument("--config", "-c", help="YAML/JSON configuration file")
-        sp.add_argument("--document", "-d", help="override document.path")
-        sp.add_argument("--viewer", choices=["auto", "acrobat", "pdfxchange", "generic"],
+        sp.add_argument("--document", "-d", help="override document.path (a file or an http(s) link)")
+        sp.add_argument("--viewer", choices=["auto", "acrobat", "pdfxchange", "generic", "browser"],
                         help="reader to use (default: auto-detect)")
         sp.add_argument("--known-pages", type=int, help="override document.known_page_count")
         sp.add_argument("--max-pages", type=int, help="override document.max_pages")
@@ -492,7 +500,7 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("inputs", nargs="+", help="folder(s), PDF file(s), or a .csv (path,known_pages,lang) / .txt list")
     b.add_argument("--out", help="output folder (default: <input folder>\\ocr_output)")
     b.add_argument("--config", "-c", help="optional YAML/JSON configuration applied to every document")
-    b.add_argument("--viewer", choices=["auto", "acrobat", "pdfxchange", "generic"], help="default: auto-detect")
+    b.add_argument("--viewer", choices=["auto", "acrobat", "pdfxchange", "generic", "browser"], help="default: auto-detect")
     b.add_argument("--interactive", action="store_true",
                    help="pause for the operator on problems (default: skip the document and continue)")
     b.add_argument("--lang", help="OCR language(s), e.g. eng+deu")
@@ -525,7 +533,7 @@ def build_parser() -> argparse.ArgumentParser:
     lw.set_defaults(func=cmd_list_windows)
 
     ic = sub.add_parser("init-config", help="print the example configuration")
-    ic.add_argument("--viewer", choices=["acrobat", "pdfxchange", "generic"])
+    ic.add_argument("--viewer", choices=["acrobat", "pdfxchange", "generic", "browser"])
     ic.set_defaults(func=cmd_init_config)
     return p
 

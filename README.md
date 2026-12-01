@@ -53,13 +53,14 @@ No config file is needed: the installed reader is detected automatically. See [B
 6. [Preparing the reader and desktop](#preparing-the-reader-and-desktop)
 7. [Configuration](#configuration)
 8. [CLI usage](#cli-usage)
-9. [Outputs and exit codes](#outputs-and-exit-codes)
-10. [End-of-document detection](#end-of-document-detection)
-11. [Reliability mechanisms](#reliability-mechanisms)
-12. [Manual checkpoints](#manual-checkpoints)
-13. [Supporting another reader](#supporting-another-reader)
-14. [Assumptions and limitations](#assumptions-and-limitations)
-15. [Testing](#testing)
+9. [Web documents (links)](#web-documents-links)
+10. [Outputs and exit codes](#outputs-and-exit-codes)
+11. [End-of-document detection](#end-of-document-detection)
+12. [Reliability mechanisms](#reliability-mechanisms)
+13. [Manual checkpoints](#manual-checkpoints)
+14. [Supporting another reader](#supporting-another-reader)
+15. [Assumptions and limitations](#assumptions-and-limitations)
+16. [Testing](#testing)
 
 ---
 
@@ -286,7 +287,7 @@ The full example is `config.example.yaml`. The most important keys:
 | `document.path` | The document. It is never modified; with `open_copy: true` the reader opens a read-only copy in `<run>/work/`. Set `open_copy: false` if the wrapper or licence is bound to the original path |
 | `document.known_page_count` | Makes end detection exact. Strongly recommended when known |
 | `document.max_pages` | Hard cap. Hitting it is reported as "possibly incomplete" |
-| `viewer.profile` | `acrobat`, `pdfxchange` or `generic`. Defaults come from `viewers/profiles.py`; anything you set overrides them |
+| `viewer.profile` | `acrobat`, `pdfxchange`, `browser` or `generic`. Defaults come from `viewers/profiles.py`; anything you set overrides them |
 | `viewer.document_pane` | Win32 child window that renders pages (Acrobat: `AVL_AVView` / `AVPageView`). Find yours with `calibrate` |
 | `viewer.viewport_margins` | Fallback crop `[l, t, r, b]` of the client area when no pane matches |
 | `viewer.keys.*` | Navigation keys in pywinauto syntax (`^`=Ctrl, `+`=Shift, `%`=Alt, `{RIGHT}`, `{PGDN}`). `alt_next_page` keys are tried on retries |
@@ -351,6 +352,12 @@ One document, no config file needed:
 
 ```powershell
 python -m doc_capture_harness run C:\Docs\statement.pdf --known-pages 42
+```
+
+A web document by link (see [Web documents (links)](#web-documents-links)):
+
+```powershell
+python -m doc_capture_harness run https://example.com/report.pdf
 ```
 
 Many documents: see [Batch processing](#batch-processing).
@@ -434,6 +441,33 @@ python -m doc_capture_harness report --run-dir runs\contract-v3 --print
 ```
 
 **Emergency stop:** press **Ctrl+Shift+F12**, click **stop** on the progress page, create a file named `STOP` in the run directory, press Ctrl+C in the console, or (while a pyautogui fallback action runs) move the mouse into a screen corner. The run stops before its next keystroke or capture, saves its state, and can be resumed.
+
+---
+
+## Web documents (links)
+
+You can capture a web document by giving `run` a link instead of a file. The link can be an online PDF, a document viewer, or an ordinary web page:
+
+```powershell
+python -m doc_capture_harness run https://example.com/report.pdf
+```
+
+What happens:
+
+- The link opens in a new Microsoft Edge window (Chrome if Edge is not installed). The harness picks this **browser** viewer profile automatically when the document is an http(s) link. You can force it with `--viewer browser`.
+- Zoom is set to 80% (Ctrl+0, then Ctrl+minus twice) so more of each page fits on screen. Browsers remember zoom per site, so that site stays at 80% after the run. Press Ctrl+0 in that tab to reset it.
+- For each step, the harness screenshots the visible page area, presses PgDn, and waits for the view to settle. It repeats this until the end is detected: PgDn no longer changes the view. Pressing PgUp and then PgDn again confirms that it is really the bottom.
+- The layout check ("several pages visible = stop") is switched off for links, because a browser view can show parts of two pages at once.
+- Each capture is one screen, not one document page. Consecutive captures can overlap slightly, and a page break can fall inside a capture.
+- The output is `<name>.ocr.pdf` in the run folder. `<name>` is the last part of the link (or the site name). Nothing is written next to an "original", because there is no local file. The run folder name is also taken from the link.
+
+Limits:
+
+- Pages behind a login need you to sign in first, in that Edge profile, before you start the run.
+- Pages that keep changing (animations, ads, live feeds) may never settle, so the run may not finish cleanly.
+- Infinite-scroll pages may never reach an end.
+- Batch mode and the dashboard take files only, not links yet.
+- Like the rest of this tool, it captures only what is on screen. It does not bypass DRM.
 
 ---
 

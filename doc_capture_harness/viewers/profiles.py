@@ -117,6 +117,29 @@ PROFILES: dict[str, dict] = {
         ),
         "_prompt_rules": [_JS_MANUAL, _SAVE_CHANGES_NO],
     },
+    # Web documents (`run <link>`): the browser opens the link in a new window.
+    "browser": {
+        "executable_candidates": [
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        ],
+        "launch_args": ["--new-window", "{document}"],
+        "process_names": ["msedge.exe", "chrome.exe"],
+        "window_class_re": r"^Chrome_WidgetWin_1$",
+        # Page content lives in Chromium's render widget.
+        "document_pane": {"class_name": "Chrome_RenderWidgetHostHWND", "pick": "largest"},
+        "keys": {"next_page": "{PGDN}", "prev_page": "{PGUP}", "first_page": "^{HOME}", "last_page": "^{END}", "alt_next_page": ["{SPACE}"]},
+        # Ctrl+0 resets zoom to 100%, two Ctrl+minus steps give 90% then 80%, then Ctrl+Home to the top (Edge reopens a PDF where it was left)
+        "prepare_keys": ["^0", "^-", "^-", "^{HOME}"],
+        "focus_pane_by_click": True,   # click the page once first (see Win32ViewerAdapter.prepare_view)
+        # Chromium exposes the page's own text to UI Automation, so a line of the document gets
+        # misread as the page counter; rely on view changes for navigation and end detection.
+        "page_indicator": {"enabled": False},
+        "goto_method": "sequential",
+        "_prompt_rules": [],
+    },
 }
 
 

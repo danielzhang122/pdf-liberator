@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import collections
 import contextlib
+import hashlib
 import os
 import shutil
 import stat
@@ -35,6 +36,7 @@ from .ocr_pipeline import OcrPipeline
 from .prompts import PromptHandler
 from .stability import StabilityResult, confirm_stable, wait_for_stable
 from .state import Manifest, RunPaths, atomic_write_json, now_iso, sha256_file
+from .urls import is_url, url_stem
 from .viewers.base import CaptureSource, ViewerAdapter
 
 AdapterFactory = Callable[[Callable[[str, str], str], EmergencyStopMonitor], ViewerAdapter]
@@ -148,14 +150,23 @@ class Harness:
         self.estop.sleep(s)
 
     # ================================================================== document
-    def _prepare_document(self) -> Path:
-        src = Path(self.cfg.document.path).expanduser().resolve()
-        if not src.is_file():
-            raise HarnessError(f"document not found: {src}")
-        st = src.stat()
-        digest = sha256_file(src)
-        doc = {"path": str(src), "name": src.name, "size": st.st_size, "mtime": st.st_mtime,
-               "sha256": digest, "open_copy": self.cfg.document.open_copy}
+    def _prepare_document(self):
+        raw = self.cfg.document.path
+        if is_url(raw):
+            # A web document has no local file: hash the URL string for resume checks, no copy.
+            url = raw
+            digest = hashlib.sha256(url.encode()).hexdigest()
+            doc = {"path": url, "url": url, "name": url_stem(url), "size": None, "mtime": None,
+                   "sha256": digest, "open_copy": False}
+            src = url
+        else:
+            src = Path(raw).expanduser().resolve()
+            if not src.is_file():
+                raise HarnessError(f"document not found: {src}")
+            st = src.stat()
+            digest = sha256_file(src)
+            doc = {"path": str(src), "name": src.name, "size": st.st_size, "mtime": st.st_mtime,
+                   "sha256": digest, "open_copy": self.cfg.document.open_copy}
         if self.resume and self.paths.manifest.exists():
             loaded = Manifest.load(self.paths)
             old = loaded.data["document"]
@@ -179,7 +190,7 @@ class Harness:
         self.manifest.data["sessions"].append({"started": now_iso(), "resume": self.resume,
                                                "harness_version": __version__})
         self.manifest.save()
-        if not self.cfg.document.open_copy:
+        if is_url(raw) or not self.cfg.document.open_copy:
             return src
         # Open a read-only copy so the reader can never write to the original.
         self.paths.work.mkdir(parents=True, exist_ok=True)
@@ -193,6 +204,8 @@ class Harness:
         return copy
 
     def _verify_original(self) -> dict:
+        if "url" in self.manifest.data["document"]:
+            return {"checked": False, "reason": "web document"}
         src = Path(self.manifest.data["document"]["path"])
         try:
             now = sha256_file(src)
@@ -775,7 +788,9 @@ class Harness:
 
     # ================================================================== OCR
     def _orig(self):
-        """Page sizes/metadata of the original PDF (read once, never decrypted)."""
+        """Page sizes/metadata of the original PDF (read once, never decrypted); None for a web document."""
+        if "url" in self.manifest.data["document"]:
+            return None
         if self._orig_info is None:
             from .pdf_output import OriginalInfo
             self._orig_info = OriginalInfo(Path(self.manifest.data["document"]["path"]))
@@ -889,7 +904,7 @@ class Harness:
                 self._wait_until_loaded()
                 self._check_layout()
                 orig = self._orig()
-                if orig.readable:
+                if orig is not None and orig.readable:
                     labels = orig.page_labels()
                     if labels and labels != [str(i) for i in range(1, len(labels) + 1)]:
                         self.adapter.page_labels = labels
@@ -900,7 +915,8 @@ class Harness:
                     if self._page_count_hint:
                         event(self.log, "page_count", f"the reader reports {self._page_count_hint} page(s); "
                               "capture stops after the last one")
-                        if orig.readable and orig.page_count and orig.page_count != self._page_count_hint:
+                        if orig is not None and orig.readable and orig.page_count and \
+                                orig.page_count != self._page_count_hint:
                             event(self.log, "page_count_disagreement", f"the PDF file has {orig.page_count} "
                                   f"page(s), the reader shows {self._page_count_hint}; using the reader's count",
                                   level=30)

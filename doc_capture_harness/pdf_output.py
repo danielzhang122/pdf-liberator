@@ -30,6 +30,7 @@ from .config import HarnessConfig
 from .errors import HarnessError
 from .logging_utils import event, get_logger
 from .state import Manifest, RunPaths, now_iso
+from .urls import url_stem
 
 PAGE_SIZES_PT = {"letter": (612.0, 792.0), "a4": (595.276, 841.89)}
 
@@ -157,6 +158,14 @@ def _make_page_pdf(img: Image.Image, cfg: HarnessConfig, text_layer: bool, w_pt:
 
 def output_paths(cfg: HarnessConfig, paths: RunPaths, document: dict,
                  explicit: Optional[Path] = None, next_to_original: Optional[bool] = None) -> list[Path]:
+    if "url" in document:
+        # Web document: no local original, so no copy next to it and no protected-original check.
+        name = cfg.pdf.output_name or f"{url_stem(document['url'])}.ocr.pdf"
+        if explicit:
+            return [Path(explicit)]
+        if cfg.pdf.output_path:
+            return [Path(cfg.pdf.output_path)]
+        return [paths.root / "output" / name]
     original = Path(document["path"]).resolve()
     name = cfg.pdf.output_name or f"{original.stem}.ocr.pdf"
     if explicit:
@@ -238,7 +247,7 @@ def build_pdf(cfg: HarnessConfig, manifest: Manifest, paths: RunPaths, *,
             note = f"tesseract unavailable, image-only PDF: {exc}"
             event(log, "pdf_text_layer_disabled", note, level=30)
 
-    if orig is None and (cfg.pdf.page_size == "original" or cfg.pdf.copy_metadata):
+    if orig is None and "url" not in doc and (cfg.pdf.page_size == "original" or cfg.pdf.copy_metadata):
         orig = OriginalInfo(Path(doc["path"]))
     if orig is not None and orig.encrypted:
         event(log, "pdf_original_encrypted", "original PDF is encrypted; not decrypting it, so its page "
@@ -311,7 +320,7 @@ def build_pdf(cfg: HarnessConfig, manifest: Manifest, paths: RunPaths, *,
     meta = {}
     if cfg.pdf.copy_metadata and orig is not None and orig.readable:
         meta.update({k: v for k, v in orig.metadata.items() if k.startswith("/")})
-    meta.setdefault("/Title", Path(doc["path"]).stem)
+    meta.setdefault("/Title", url_stem(doc["url"]) if "url" in doc else Path(doc["path"]).stem)
     meta.update({
         "/Producer": f"doc_capture_harness {__version__} (Tesseract, qpdf)",
         "/Creator": "doc_capture_harness",

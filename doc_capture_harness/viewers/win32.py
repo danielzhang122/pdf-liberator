@@ -53,6 +53,8 @@ class Win32ViewerAdapter(ViewerAdapter):
         # Page dialog takes labels when "Use logical page numbers" is on (the default).
         self.page_labels: Optional[list[str]] = None
         self._ignore_title = [re.compile(p) for p in (ignore_title_re or [])]
+        # hwnds already open before launch(); skipped when no window_title_re tells them apart
+        self._preexisting: set[int] = set()
 
     # ------------------------------------------------------------------ lifecycle
     def _executable(self) -> str:
@@ -67,28 +69,34 @@ class Win32ViewerAdapter(ViewerAdapter):
             "No reader executable found. Set viewer.executable in the config. Tried: "
             + ", ".join(self.cfg.executable_candidates))
 
-    def launch(self, document: Path) -> None:
+    def launch(self, document: Path | str) -> None:
         exe = self._executable()
         args = [a.replace("{document}", str(document)) for a in (self.cfg.launch_args or ["{document}"])]
+        # Without a title pattern, windows already open would match too, and a browser handing
+        # the link to a running instance exits, so its pid is no use: remember what existed.
+        self._preexisting = set() if self.cfg.window_title_re else {
+            w.hwnd for w in self._candidates(document)}
         event(self.log, "viewer_launch", f"launching {exe}", exe=exe, args=args)
         proc = subprocess.Popen([exe, *args], close_fds=True)  # no shell
         self.launched_pid = proc.pid
 
-    def _title_re(self, document: Path) -> Optional[re.Pattern]:
+    def _title_re(self, document: Path | str) -> Optional[re.Pattern]:
         if not self.cfg.window_title_re:
             return None
         pat = (self.cfg.window_title_re
-               .replace("{stem}", re.escape(document.stem))
-               .replace("{name}", re.escape(document.name)))
+               .replace("{stem}", re.escape(Path(str(document)).stem))
+               .replace("{name}", re.escape(Path(str(document)).name)))
         return re.compile(pat)
 
-    def _candidates(self, document: Path) -> list[pw.TopWindow]:
+    def _candidates(self, document: Path | str) -> list[pw.TopWindow]:
         title_re = self._title_re(document)
         class_re = re.compile(self.cfg.window_class_re) if self.cfg.window_class_re else None
         names = {n.lower() for n in self.cfg.process_names}
         out = []
         for w in pw.top_level_windows():
             if w.owner:          # owned windows are dialogs, not main windows
+                continue
+            if w.hwnd in self._preexisting:
                 continue
             if class_re and not class_re.search(w.class_name):
                 continue
@@ -99,7 +107,7 @@ class Win32ViewerAdapter(ViewerAdapter):
             out.append(w)
         return out
 
-    def attach(self, document: Path, timeout_s: float) -> None:
+    def attach(self, document: Path | str, timeout_s: float) -> None:
         while True:
             deadline = time.monotonic() + timeout_s
             cands: list[pw.TopWindow] = []
@@ -122,7 +130,7 @@ class Win32ViewerAdapter(ViewerAdapter):
                 self.checkpoint(
                     "ambiguous_window",
                     f"Several reader windows match:\n{titles}\n\nClick on the window that shows "
-                    f"'{document.name}' so it is in front, then choose Retry.")
+                    f"'{getattr(document, 'name', str(document))}' so it is in front, then choose Retry.")
                 fg = pw.foreground_window()
                 match = [c for c in cands if c.hwnd == fg or pw.root_owner(fg) == c.hwnd]
                 if match:
@@ -133,6 +141,8 @@ class Win32ViewerAdapter(ViewerAdapter):
                 f"No reader window matching the configuration appeared within {timeout_s:.0f}s.\n"
                 f"Open '{document}' in the reader manually (or fix viewer.window_title_re / "
                 f"process_names), then choose Retry.")
+            # Retry considers every window: the reader may have reused an already-open one.
+            self._preexisting = set()
 
     def _bind(self, w: pw.TopWindow) -> None:
         from pywinauto import Desktop
@@ -666,6 +676,16 @@ class Win32ViewerAdapter(ViewerAdapter):
             dr = self.document_rect()
             # Left edge of the viewport is canvas in fit-page view (no links/forms).
             self.inputs.click(dr.left + 6, dr.center[1])
+
+    def prepare_view(self) -> None:
+        if self.cfg.focus_pane_by_click and not self.cfg.background:
+            dr = self.document_rect()
+            # Edge can reopen a PDF with its contents sidebar holding the keyboard focus; click the
+            # page area on the right, clear of the scrollbar, so the view keys reach the document.
+            self.inputs.click(dr.right - 40, dr.center[1])
+            self.park_cursor()
+            self.estop.sleep(0.3)
+        super().prepare_view()
 
     def _key_target(self) -> int:
         self.document_rect()                 # refreshes _pane_hwnd
