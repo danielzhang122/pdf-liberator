@@ -68,6 +68,8 @@ def _apply_overrides(raw: dict, args) -> dict:
         doc["known_page_count"] = args.known_pages
     if getattr(args, "max_pages", None) is not None:
         doc["max_pages"] = args.max_pages
+    if getattr(args, "live", False):
+        doc["live"] = True
     if getattr(args, "viewer", None):
         raw.setdefault("viewer", {})["profile"] = args.viewer
     if getattr(args, "attach", False):
@@ -438,6 +440,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="reader to use (default: auto-detect)")
         sp.add_argument("--known-pages", type=int, help="override document.known_page_count")
         sp.add_argument("--max-pages", type=int, help="override document.max_pages")
+        sp.add_argument("--live", action="store_true", help="web link: capture the page in your own browser instead of printing it (viewer sites, logins)")
         sp.add_argument("--attach", action="store_true", help="attach to an already-open reader window")
         sp.add_argument("--manual", choices=["messagebox", "console", "abort"], help="manual checkpoint mode")
         sp.add_argument("--background", action="store_true",

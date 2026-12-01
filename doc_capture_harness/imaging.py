@@ -174,6 +174,25 @@ def find_page_box(img: Image.Image, tolerance: int = 14):
     return (c0, int(rows[0]), c1, int(rows[-1]) + 1), canvas, mode
 
 
+def isolated_page_box(img: Image.Image, canvas=(128, 128, 128), tol: int = 20,
+                      min_fraction: float = 0.15) -> Optional[tuple]:
+    """Bounding box (left, top, right, bottom) of everything that is not the exact isolation canvas colour, or None."""
+    a = np.asarray(img.convert("RGB"), dtype=np.int16)
+    mask = np.abs(a - np.array(canvas, dtype=np.int16)).max(axis=2) > tol
+    # No painted canvas (all four corners, inset past the window's dark frame, must be canvas) means not isolated.
+    m = 6
+    if min(mask.shape) <= 2 * m or mask[[m, m, -m - 1, -m - 1], [m, -m - 1, m, -m - 1]].any():
+        return None
+    mask[:m], mask[-m:], mask[:, :m], mask[:, -m:] = False, False, False, False
+    if not mask.any():
+        return None
+    ys, xs = np.where(mask.any(axis=1))[0], np.where(mask.any(axis=0))[0]
+    box = (int(xs[0]), int(ys[0]), int(xs[-1]) + 1, int(ys[-1]) + 1)
+    if (box[2] - box[0]) * (box[3] - box[1]) < min_fraction * img.width * img.height:
+        return None
+    return box
+
+
 def crop_to_page(img: Image.Image, tolerance: int = 14, padding: int = 4,
                  min_page_fraction: float = 0.15) -> CropResult:
     """Crop the viewport capture to the rendered page (see :func:`find_page_box`).
@@ -293,6 +312,16 @@ def page_bands(img: Image.Image, tolerance: int = 14, min_gap: int = 6,
         else:
             merged.append(b)
     return [(a, b) for a, b in merged if (b - a) >= min_band_fraction * h]
+
+
+def full_page_band(img: Image.Image, tolerance: int = 14) -> Optional[tuple[int, int]]:
+    """First page band that starts below the top edge and ends above the bottom edge,
+    i.e. a page that is fully inside the view (not cut off). None if there is none."""
+    h = img.height
+    for top, bottom in page_bands(img, tolerance) or []:
+        if top > 1 and bottom < h - 1:
+            return (top, bottom)
+    return None
 
 
 def layout_issues(img: Image.Image, tolerance: int = 14) -> list[str]:

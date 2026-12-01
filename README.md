@@ -454,16 +454,20 @@ python -m doc_capture_harness run https://example.com/report.pdf
 
 What happens:
 
-- The link opens in a new Microsoft Edge window (Chrome if Edge is not installed). The harness picks this **browser** viewer profile automatically when the document is an http(s) link. You can force it with `--viewer browser`.
-- Zoom is set to 80% (Ctrl+0, then Ctrl+minus twice) so more of each page fits on screen. Browsers remember zoom per site, so that site stays at 80% after the run. Press Ctrl+0 in that tab to reset it.
-- For each step, the harness screenshots the visible page area, presses PgDn, and waits for the view to settle. It repeats this until the end is detected: PgDn no longer changes the view. Pressing PgUp and then PgDn again confirms that it is really the bottom.
+- PDF links (a `.pdf` path, or a server that answers with Content-Type `application/pdf`) open in a new Microsoft Edge window (Chrome if Edge is not installed), using Edge's own PDF viewer. The harness picks this **browser** viewer profile automatically for http(s) links. You can force it with `--viewer browser`.
+- Ordinary web pages are first printed to a real paginated PDF by headless Edge (no header or footer). That PDF is then captured page by page, so web pages come out as real pages too.
+- `--live` captures the page in your own browser window instead of printing it. Use it for document-viewer sites and for pages behind a login. Example: `python -m doc_capture_harness run https://showcase.apryse.com/ --live`
+- Setup keys in the browser: Ctrl+0, Ctrl+minus twice (80%), Ctrl+\ twice (fit to page, one page per view), then Ctrl+Home to go to the first page. Browsers remember zoom per site, so that site keeps its zoom after the run. Press Ctrl+0 in that tab to reset it.
+- Every capture is cropped to exactly one whole document page. If a page is cut off, the harness scrolls or zooms out a step (at most `fit_fallback_steps`, default 6) until a whole page is in view.
+- Viewers built on Apryse WebViewer (in `--live` mode): a small script is run in the page through the address bar. It switches the viewer to single page and fit page, hides the floating page-number bar, and paints everything except the page grey. The crop is the non-grey area. The harness re-takes the screenshot until the page outline is the same twice in a row and as tall as page 1 (it gives up after about 6 s and flags the page `page_cut_off`). Paging uses PgDn.
+- Page turns are confirmed by the view changing (the page counter is not read for browsers). The end is detected when PgDn no longer changes the view; pressing PgUp and then PgDn again confirms it is really the last page.
 - The layout check ("several pages visible = stop") is switched off for links, because a browser view can show parts of two pages at once.
-- Each capture is one screen, not one document page. Consecutive captures can overlap slightly, and a page break can fall inside a capture.
 - The output is `<name>.ocr.pdf` in the run folder. `<name>` is the last part of the link (or the site name). Nothing is written next to an "original", because there is no local file. The run folder name is also taken from the link.
 
 Limits:
 
-- Pages behind a login need you to sign in first, in that Edge profile, before you start the run.
+- Pages behind a login need `--live`, and you must sign in first, in that Edge profile, before you start the run.
+- Printed web pages follow the site's print layout, which can differ from what you see on screen. Use `--live` if the print version is missing content.
 - Pages that keep changing (animations, ads, live feeds) may never settle, so the run may not finish cleanly.
 - Infinite-scroll pages may never reach an end.
 - Batch mode and the dashboard take files only, not links yet.

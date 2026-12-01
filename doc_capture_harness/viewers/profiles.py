@@ -125,19 +125,23 @@ PROFILES: dict[str, dict] = {
             r"C:\Program Files\Google\Chrome\Application\chrome.exe",
             r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
         ],
-        "launch_args": ["--new-window", "{document}"],
+        "launch_args": ["--new-window", "--start-maximized", "{document}"],
         "process_names": ["msedge.exe", "chrome.exe"],
         "window_class_re": r"^Chrome_WidgetWin_1$",
         # Page content lives in Chromium's render widget.
         "document_pane": {"class_name": "Chrome_RenderWidgetHostHWND", "pick": "largest"},
-        "keys": {"next_page": "{PGDN}", "prev_page": "{PGUP}", "first_page": "^{HOME}", "last_page": "^{END}", "alt_next_page": ["{SPACE}"]},
-        # Ctrl+0 resets zoom to 100%, two Ctrl+minus steps give 90% then 80%, then Ctrl+Home to the top (Edge reopens a PDF where it was left)
-        "prepare_keys": ["^0", "^-", "^-", "^{HOME}"],
+        # Arrow keys move one page at a time in Edge's PDF viewer; Ctrl+Home/End jump to the first/last page.
+        "keys": {"next_page": "{RIGHT}", "prev_page": "{LEFT}", "first_page": "^{HOME}", "last_page": "^{END}", "alt_next_page": ["{PGDN}"]},   # web viewers such as Apryse page with PgDn
+        # Ctrl+0 resets zoom to 100%, Ctrl+- twice gives 80%, Ctrl+\ twice sets fit-to-page (one page per view), then Ctrl+Home to the top (Edge reopens a PDF where it was left)
+        "prepare_keys": ["^0", "^-", "^-", "^\\", "^\\", "^{HOME}"],
         "focus_pane_by_click": True,   # click the page once first (see Win32ViewerAdapter.prepare_view)
         # Chromium exposes the page's own text to UI Automation, so a line of the document gets
         # misread as the page counter; rely on view changes for navigation and end detection.
         "page_indicator": {"enabled": False},
         "goto_method": "sequential",
+        # Apryse WebViewer floating page bar, hidden so it does not cover the page.
+        "hide_selectors": ['[data-element="page-nav-floating-header"]', '[data-element="page-controls-container"]'],
+        "isolate_selectors": [".pageContainer"],   # Apryse WebViewer page element
         "_prompt_rules": [],
     },
 }

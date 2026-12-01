@@ -318,6 +318,37 @@ def test_white_canvas_does_not_block():
     assert layout_issues(vp) == [] and crop_to_page(vp).fallback
 
 
+# ----------------------------------------------------------------- full_page_band
+
+def test_full_page_band_finds_page_inside_view():
+    from doc_capture_harness.imaging import full_page_band
+    vp = Image.new("RGB", (800, 900), CANVAS)
+    vp.paste(make_page(1, 600, 780), (100, 60))
+    top, bottom = full_page_band(vp)
+    assert abs(top - 60) <= 2 and abs(bottom - 840) <= 2
+
+
+def test_full_page_band_rejects_page_touching_bottom_edge():
+    from doc_capture_harness.imaging import full_page_band
+    vp = Image.new("RGB", (800, 900), CANVAS)
+    vp.paste(make_page(1, 600, 840), (100, 60))     # runs off the bottom of the view
+    assert full_page_band(vp) is None
+
+
+def test_full_page_band_ignores_slice_and_returns_full_page():
+    from doc_capture_harness.imaging import full_page_band
+    vp = Image.new("RGB", (800, 900), CANVAS)
+    vp.paste(make_page(1, 600, 780), (100, 60))     # whole page, fully inside
+    vp.paste(make_page(2, 600, 40), (100, 860))     # slice of the next page at the bottom edge
+    top, bottom = full_page_band(vp)
+    assert abs(top - 60) <= 2 and abs(bottom - 840) <= 2
+
+
+def test_full_page_band_none_on_plain_white():
+    from doc_capture_harness.imaging import full_page_band
+    assert full_page_band(Image.new("RGB", (800, 900), "white")) is None
+
+
 # ----------------------------------------------------------------- the reported Acrobat dark-theme screen
 
 def _acrobat_dark_view(*, flush=True, panel=True, ai_bar=False, second_page=False):

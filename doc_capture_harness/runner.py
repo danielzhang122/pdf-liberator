@@ -26,8 +26,9 @@ from .config import HarnessConfig
 from .errors import (CaptureBlocked, EmergencyStop, FocusLost, HarnessError, ResumeMismatch,
                      UserAbort)
 from .estop import EmergencyStopMonitor
-from .imaging import (changed_fraction, crop_to_page, dhash, hamming, is_all_black, is_uniform,
-                      layout_diagnostics, layout_issues, sha256_image, stitch_vertical)
+from .imaging import (changed_fraction, crop_to_page, dhash, full_page_band, hamming, is_all_black, isolated_page_box,
+                      is_uniform, layout_diagnostics, layout_issues, page_bands, sha256_image,
+                      stitch_vertical)
 from .logging_utils import event, setup_logging
 from .manual import ManualCheckpoint
 from .models import EndReason, Flag, NavStatus, PageIndicator, Rect
@@ -36,7 +37,7 @@ from .ocr_pipeline import OcrPipeline
 from .prompts import PromptHandler
 from .stability import StabilityResult, confirm_stable, wait_for_stable
 from .state import Manifest, RunPaths, atomic_write_json, now_iso, sha256_file
-from .urls import is_url, url_stem
+from .urls import is_pdf_link, is_url, print_to_pdf, url_stem
 from .viewers.base import CaptureSource, ViewerAdapter
 
 AdapterFactory = Callable[[Callable[[str, str], str], EmergencyStopMonitor], ViewerAdapter]
@@ -158,7 +159,18 @@ class Harness:
             digest = hashlib.sha256(url.encode()).hexdigest()
             doc = {"path": url, "url": url, "name": url_stem(url), "size": None, "mtime": None,
                    "sha256": digest, "open_copy": False}
-            src = url
+            if self.cfg.document.live or is_pdf_link(url):
+                src = url
+            else:
+                # Not a PDF link: print the web page to a PDF with a browser, then treat that PDF as the document.
+                exe = self.cfg.viewer.executable or next(
+                    (p for p in map(os.path.expandvars, self.cfg.viewer.executable_candidates)
+                     if os.path.isfile(p)), None)
+                if not exe:
+                    raise FileNotFoundError("no browser found to print the web page; set viewer.executable")
+                self.paths.work.mkdir(parents=True, exist_ok=True)
+                src = print_to_pdf(exe, url, self.paths.work / f"{url_stem(url)}.pdf")
+                event(self.log, "web_print", f"printed the web page to {src}")
         else:
             src = Path(raw).expanduser().resolve()
             if not src.is_file():
@@ -418,12 +430,70 @@ class Harness:
                                           "then choose Retry.")
             return fn()
 
+    def _isolated(self) -> bool:
+        return self.cfg.document.live and bool(self.cfg.viewer.isolate_selectors)
+
+    def _settle_isolated(self, img: Image.Image, box):
+        """Apryse paints tiles progressively and unpainted tiles are canvas grey: re-grab until the page box is
+        the same twice in a row and (from page 2 on) as tall as page 1 (within 3px), for up to about 6 s."""
+        h0 = getattr(self, "_iso_h", None)
+        end = time.monotonic() + 6
+        while True:
+            new = self._stable().frame
+            nb = isolated_page_box(new)
+            steady = nb is not None and nb == box
+            if nb is not None:
+                img, box = new, nb
+            if steady and (h0 is None or abs(box[3] - box[1] - h0) <= 3):
+                break
+            if time.monotonic() > end:
+                event(self.log, "page_cut_off", "isolated page box did not settle", level=30)
+                break
+        if h0 is None:
+            self._iso_h = box[3] - box[1]
+        return img, box
+
+    def _align_page(self, rect: Optional[Rect], img: Image.Image) -> Image.Image:
+        """Nudge the view (scroll, or zoom out if the page is bigger than the view) until one whole page is visible."""
+        box = isolated_page_box(img) if self._isolated() else None
+        if box:  # everything but the page is #808080; Apryse eats scroll/zoom keys
+            if box[1] <= 0 or box[3] >= img.height:
+                event(self.log, "page_cut_off", "isolated page touches the view edge", level=30)
+            return img
+        tol = self.cfg.capture.crop.canvas_tolerance
+        for _ in range(self.cfg.viewer.align_steps):
+            if full_page_band(img, tol) is not None:
+                return img
+            bands = page_bands(img, tol)
+            if not bands:
+                return img  # no page found, leave it
+            a, b = max(bands, key=lambda band: band[1] - band[0])
+            if a <= 1 and b >= img.height - 1:
+                action = lambda: [self.adapter.send_keys(k) for k in self.cfg.viewer.fit_fallback_keys]
+            elif a <= 1:
+                action = lambda: self.adapter.scroll_up(1)
+            else:
+                action = lambda: self.adapter.scroll_down(1)
+            self._with_focus(action)
+            img = self._stable(rect).frame
+        if full_page_band(img, tol) is None:
+            event(self.log, "page_cut_off", "no whole page in view after nudging", level=30)
+        return img
+
     def _check_layout(self) -> None:
         """Before page 1: nothing drawn over the page, and exactly one page in view (fit_page mode)."""
         if not (self.cfg.capture.layout_check and self.cfg.capture.mode == "fit_page"):
             return
+        if self._isolated() and isolated_page_box(self._stable().frame) is not None:
+            return
         tol = self.cfg.capture.crop.canvas_tolerance
         reapplied = overlays_accepted = False
+        fallback = 0
+        single = self.cfg.viewer.single_page_crop
+        def zoom_out():
+            for k in self.cfg.viewer.fit_fallback_keys:
+                self.adapter.send_keys(k)
+            self.adapter.first_page()
         while True:
             if not overlays_accepted:
                 overlays = self.adapter.find_overlays(self._safe_doc_rect())
@@ -446,7 +516,11 @@ class Harness:
                 event(self.log, "layout_unknown", "could not locate the page in the view; pages will be "
                       "kept uncropped and flagged for review", level=30)
             issues = layout_issues(res.frame, tol)
-            if not issues:
+            if single and diag["page_box"] is not None:
+                if full_page_band(res.frame, tol) is not None:
+                    return
+                issues = issues or ["page cut off in view"]
+            elif not issues:
                 return
             event(self.log, "layout_problem", ", ".join(issues), level=30, **diag)
             if not reapplied and self.cfg.viewer.prepare_keys:
@@ -455,6 +529,14 @@ class Harness:
                 event(self.log, "layout_retry", "re-applying the fit-page zoom and checking again")
                 self._with_focus(self.adapter.prepare_view)
                 continue
+            if single:
+                if fallback < self.cfg.viewer.fit_fallback_steps:
+                    fallback += 1
+                    event(self.log, "layout_zoom_out", f"zooming out one step (step {fallback}) to fit the whole page")
+                    self._with_focus(zoom_out)
+                    continue
+                event(self.log, "warning", "no whole page fits; pages may be cut off", level=30)
+                return
             ans = self.checkpoint("layout", "More than one page is visible in the reader (continuous or two-page "
                                   "layout). Set Single Page view (Acrobat: Menu > Preferences > Page Display > "
                                   "Page Layout = Single Page), then choose Retry. Ignore continues anyway (pages "
@@ -522,6 +604,9 @@ class Harness:
                 last_img = img
                 self._sleep(c.placeholder_wait_s)
                 continue
+            if c.mode == "fit_page" and self.cfg.viewer.single_page_crop:
+                img = self._align_page(rect, img)
+                last_raw = img
             if c.mode == "scroll":
                 img, sflags, sinfo, last_raw = self._scroll_capture(page_no, rect, img, ind)
                 flags += sflags
@@ -587,14 +672,28 @@ class Harness:
             self.manifest.set_page(page_no, rec)
             return rec
         img = cap.image
-        if self.cfg.capture.layout_check and self.cfg.capture.mode == "fit_page":
-            flags += layout_issues(img, self.cfg.capture.crop.canvas_tolerance)
-        if self.cfg.capture.crop.auto_page:
+        tol = self.cfg.capture.crop.canvas_tolerance
+        band = None
+        iso_box = isolated_page_box(img) if self._isolated() else None
+        if iso_box:
+            img, iso_box = self._settle_isolated(img, iso_box)
+        if iso_box is None and self.cfg.viewer.single_page_crop and len(page_bands(img, tol) or []) > 1:
+            band = full_page_band(img, tol)
+        if iso_box:
+            img = img.crop(iso_box)
+            rec["crop_box"] = list(iso_box)
+        elif band is not None:
+            # More than one band in view: keep only the whole-page band.
+            img = img.crop((0, band[0], img.width, band[1]))
+            rec["page_band"] = list(band)
+        elif self.cfg.capture.layout_check and self.cfg.capture.mode == "fit_page":
+            flags += layout_issues(img, tol)
+        if self.cfg.capture.crop.auto_page and iso_box is None:
             cc = self.cfg.capture.crop
             cr = crop_to_page(img, cc.canvas_tolerance, cc.padding, cc.min_page_fraction)
             img = cr.image
             rec["crop_box"] = list(cr.box)
-            if not cr.fallback and self.cfg.capture.mode == "fit_page":
+            if not cr.fallback and self.cfg.capture.mode == "fit_page" and band is None:
                 self._set_page_region(cr.box, cap.image.size)
             rec["canvas_color"] = cr.canvas_color
             if cr.fallback:
@@ -898,6 +997,9 @@ class Harness:
                 t_open = time.monotonic()
                 self._open_viewer(doc)
                 self._wait_until_loaded()
+                if self.cfg.document.live:
+                    # Before prepare_view, whose click takes focus back from the address bar.
+                    self._with_focus(self.adapter.hide_overlays)
                 if self.cfg.viewer.setup_checkpoint:
                     self.checkpoint("setup", self.cfg.viewer.setup_checkpoint)
                 self._with_focus(self.adapter.prepare_view)

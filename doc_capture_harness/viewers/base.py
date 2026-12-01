@@ -130,6 +130,9 @@ class ViewerAdapter(abc.ABC):
     def wheel(self, notches: int) -> None:
         """Mouse-wheel over the document view; negative scrolls down."""
 
+    def hide_overlays(self) -> None:
+        """Hide floating reader UI that covers the page. No-op unless the adapter supports it."""
+
     def focus_document(self) -> None:
         """Give keyboard focus to the document pane, if possible."""
 

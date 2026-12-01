@@ -18,6 +18,7 @@ from PIL import Image
 from .. import platform_win as pw
 from ..config import ViewerConfig
 from ..errors import FocusLost
+from ..web_overlays import hide_script
 from ..estop import EmergencyStopMonitor
 from ..inputs import InputDriver
 from ..logging_utils import event, get_logger
@@ -697,6 +698,44 @@ class Win32ViewerAdapter(ViewerAdapter):
             return
         self._ensure_focus()
         self.inputs.send_keys(keys)
+
+    def hide_overlays(self) -> None:
+        if not self.cfg.hide_selectors and not self.cfg.isolate_selectors:
+            return
+        # Type the hide script into the browser's address bar (Ctrl+L) and press Enter.
+        self._ensure_focus()
+        from pywinauto import keyboard
+        # Typing ~1500 chars takes ~19s, so paste the body instead; Edge strips a pasted "javascript:" prefix, so type that part.
+        import win32clipboard as wc
+        body = hide_script(self.cfg.hide_selectors, self.cfg.isolate_selectors)[len("javascript:"):]
+        old = None
+        try:
+            wc.OpenClipboard()
+            try:
+                old = wc.GetClipboardData(wc.CF_UNICODETEXT) if wc.IsClipboardFormatAvailable(wc.CF_UNICODETEXT) else None
+                wc.EmptyClipboard()
+                wc.SetClipboardData(wc.CF_UNICODETEXT, body)
+            finally:
+                wc.CloseClipboard()
+            keyboard.send_keys("^l", pause=0.03)
+            self.estop.sleep(0.3)
+            keyboard.send_keys("javascript:", pause=0.005, vk_packet=True)
+            keyboard.send_keys("^v")
+            self.estop.sleep(0.2)
+            keyboard.send_keys("{ENTER}")
+            self.estop.sleep(1.0)
+        finally:
+            try:
+                if old is not None:
+                    wc.OpenClipboard()
+                    try:
+                        wc.EmptyClipboard()
+                        wc.SetClipboardData(wc.CF_UNICODETEXT, old)
+                    finally:
+                        wc.CloseClipboard()
+            except Exception:
+                pass
+        self.estop.sleep(1.0)
 
     def wheel(self, notches: int) -> None:
         if self.cfg.background:

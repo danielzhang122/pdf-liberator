@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import re
-from pathlib import PurePosixPath
+import subprocess
+from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlparse
 
 
@@ -20,3 +21,30 @@ def url_stem(url: str) -> str:
     name = PurePosixPath(unquote(p.path)).stem or p.netloc
     name = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("._-")
     return name[:80] or "web-document"
+
+
+def is_pdf_link(url: str) -> bool:
+    """True if the link points at a PDF: by its .pdf path, else by the server's Content-Type."""
+    if PurePosixPath(unquote(urlparse(url.strip()).path)).suffix.lower() == ".pdf":
+        return True
+    # shortcut: curl.exe ships with Windows 10+; Python's urllib fails cert checks on some PCs
+    try:
+        r = subprocess.run(["curl.exe", "-sIL", "--max-time", "15", "-A", "Mozilla/5.0", url],
+                           capture_output=True, text=True, timeout=20)
+        lines = [ln for ln in r.stdout.splitlines() if ln.lower().startswith("content-type:")]
+        return bool(lines) and "application/pdf" in lines[-1].lower()
+    except Exception:
+        return False
+
+
+def print_to_pdf(exe: str, url: str, out: Path, timeout: float = 120) -> Path:
+    """A web page has no pages, so the browser prints it to a real paginated PDF that is then captured page by page."""
+    out = Path(out)
+    if out.exists():
+        out.unlink()
+    subprocess.run([exe, "--headless", "--disable-gpu", "--no-pdf-header-footer",
+                    f"--print-to-pdf={out}", url],
+                   capture_output=True, timeout=timeout)
+    if not out.exists() or out.stat().st_size == 0:
+        raise RuntimeError(f"printing {url} to PDF failed")
+    return out

@@ -81,6 +81,8 @@ class ViewerConfig:
     executable: Optional[str] = None
     executable_candidates: list[str] = field(default_factory=list)
     launch_args: list[str] = field(default_factory=list)   # "{document}" is substituted
+    hide_selectors: list[str] = field(default_factory=list)   # CSS selectors of floating UI to hide (web viewers)
+    isolate_selectors: list[str] = field(default_factory=list)   # web viewers: show only these (the document page) on a grey background
     attach_only: bool = False      # do not launch, attach to an already-open window
     process_names: list[str] = field(default_factory=list)
     window_title_re: Optional[str] = None        # "{stem}" / "{name}" substituted
@@ -91,6 +93,10 @@ class ViewerConfig:
     viewport_margins: list[int] = field(default_factory=lambda: [0, 0, 0, 0])
     keys: ViewerKeys = field(default_factory=ViewerKeys)
     prepare_keys: list[str] = field(default_factory=list)  # e.g. fit-page zoom
+    single_page_crop: bool = True          # crop each capture to the one page shown in the view
+    fit_fallback_keys: list[str] = field(default_factory=lambda: ["^-"])  # zoom out one step when a page is cut off
+    fit_fallback_steps: int = 6            # maximum number of fit_fallback_keys presses per document
+    align_steps: int = 10  # scroll nudges per page to bring one whole page into view
     goto_method: str = "sequential"              # dialog | page_field | sequential | manual
     # How to move to the next page when the page count is known: "goto" enters the page
     # number in the go-to-page dialog (immune to lost, delayed or doubled key presses);
@@ -277,6 +283,7 @@ class DocumentConfig:
     max_pages: int = 5000
     start_page: int = 1
     time_limit_minutes: Optional[float] = None   # abort (resumable) if capture takes longer
+    live: bool = False            # open the link itself in the browser instead of printing it
 
 
 @dataclass

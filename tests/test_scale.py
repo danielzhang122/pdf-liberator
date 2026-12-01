@@ -189,8 +189,25 @@ def test_pdf_pages_come_from_the_ocr_pass(doc, tmp_path):
     assert not list((tmp_path / "r" / "ocr" / "pdf").glob("*.pdf"))   # intermediates removed
 
 
-def test_continuous_layout_detected(doc, tmp_path):
+def test_continuous_layout_cropped_to_one_page(doc, tmp_path):
     cfg = fast_config(doc)
+    asked = []
+
+    def responder(reason, msg):
+        asked.append(reason)
+        return "continue"
+
+    code, h, rep, v = run(cfg, Scenario([make_page(i) for i in range(1, 3)], layout="continuous"), tmp_path / "a",
+                          responder)
+    assert asked == []
+    assert code == EXIT_OK
+    assert rep["pages_captured"] == 2
+    for f in sorted((tmp_path / "a" / "records").glob("page_*.json")):
+        assert json.loads(f.read_text())["page_band"] == [10, 583]
+
+
+def test_continuous_layout_detected_without_crop(doc, tmp_path):
+    cfg = fast_config(doc, viewer={"single_page_crop": False})
     asked = []
 
     def responder(reason, msg):
@@ -220,8 +237,18 @@ def test_overlay_on_page_stops_document_unattended(doc, tmp_path):
     assert rep["pages_captured"] == 0
 
 
-def test_layout_unattended_stops_with_reason(doc, tmp_path):
+def test_continuous_layout_unattended_completes(doc, tmp_path):
     cfg = fast_config(doc)
+    sc = Scenario([make_page(1), make_page(2)], layout="continuous")
+    h = Harness(cfg, tmp_path / "r", lambda c, e: FakeViewer(sc, cfg.viewer, e, c), lambda a: FakeSource(a))
+    assert h.run() == EXIT_OK
+    rep = json.loads((tmp_path / "r" / "report.json").read_text())
+    assert rep["status"] == "completed"
+    assert rep["pages_captured"] == 2
+
+
+def test_layout_unattended_stops_with_reason_without_crop(doc, tmp_path):
+    cfg = fast_config(doc, viewer={"single_page_crop": False})
     sc = Scenario([make_page(1), make_page(2)], layout="continuous")
     h = Harness(cfg, tmp_path / "r", lambda c, e: FakeViewer(sc, cfg.viewer, e, c), lambda a: FakeSource(a))
     assert h.run() == EXIT_STOPPED
