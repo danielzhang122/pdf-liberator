@@ -51,8 +51,10 @@ def test_output_path_for_web_document(tmp_path):
 
 
 class _Done:
-    def __init__(self, stdout=""):
+    def __init__(self, stdout="", stderr="", returncode=0):
         self.stdout = stdout
+        self.stderr = stderr
+        self.returncode = returncode
 
 
 def test_is_pdf_link_by_suffix_makes_no_call(monkeypatch):
@@ -99,3 +101,51 @@ def test_print_to_pdf_returns_out(monkeypatch, tmp_path):
         return _Done()
     monkeypatch.setattr(urls.subprocess, "run", fake_run)
     assert print_to_pdf("chrome.exe", "https://ex.com/p", out) == out
+
+
+def _print_error(monkeypatch, tmp_path, fake_run):
+    monkeypatch.setattr(urls.subprocess, "run", fake_run)
+    try:
+        print_to_pdf("msedge.exe", "https://ex.com/p", tmp_path / "out.pdf", timeout=5)
+    except RuntimeError as e:
+        return str(e)
+    raise AssertionError("expected RuntimeError")
+
+
+def test_print_to_pdf_no_file_names_live_and_browser_output(monkeypatch, tmp_path):
+    msg = _print_error(monkeypatch, tmp_path, lambda *a, **k: _Done(stderr="ERROR: net::ERR_ACCESS_DENIED\n",
+                                                                     returncode=1))
+    assert "--live" in msg and "no file" in msg
+    assert "exit code 1" in msg and "ERR_ACCESS_DENIED" in msg
+
+
+def test_print_to_pdf_empty_file_names_live(monkeypatch, tmp_path):
+    def fake_run(args, **k):
+        (tmp_path / "out.pdf").write_bytes(b"")
+        return _Done()
+    msg = _print_error(monkeypatch, tmp_path, fake_run)
+    assert "--live" in msg and "empty file" in msg
+
+
+def test_print_to_pdf_timeout_names_live(monkeypatch, tmp_path):
+    def fake_run(args, **k):
+        raise subprocess.TimeoutExpired(args, k.get("timeout"))
+    msg = _print_error(monkeypatch, tmp_path, fake_run)
+    assert "--live" in msg and "within 5 s" in msg
+
+
+def test_unprintable_link_falls_back_to_live(monkeypatch, tmp_path):
+    from doc_capture_harness import runner
+    url = "https://ex.com/viewer"
+    cfg = fast_config(tmp_path / "unused.pdf")
+    cfg.document.path = url
+    cfg.viewer.executable = "msedge.exe"
+    monkeypatch.setattr(runner, "is_pdf_link", lambda u: False)
+    def fail(*a, **k):
+        raise RuntimeError(urls.PRINT_HINT + " (test)")
+    monkeypatch.setattr(runner, "print_to_pdf", fail)
+    h = runner.Harness(cfg, tmp_path / "run", lambda *a: None, lambda a: None, skip_ocr=True)
+    assert h._prepare_document() == url
+    assert cfg.document.live is True
+    errors = h.manifest.data["events"]["errors"]
+    assert errors and errors[0]["type"] == "web_print_failed" and "--live" in errors[0]["detail"]

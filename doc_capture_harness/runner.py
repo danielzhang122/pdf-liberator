@@ -153,6 +153,7 @@ class Harness:
     # ================================================================== document
     def _prepare_document(self):
         raw = self.cfg.document.path
+        print_failure = None
         if is_url(raw):
             # A web document has no local file: hash the URL string for resume checks, no copy.
             url = raw
@@ -169,8 +170,15 @@ class Harness:
                 if not exe:
                     raise FileNotFoundError("no browser found to print the web page; set viewer.executable")
                 self.paths.work.mkdir(parents=True, exist_ok=True)
-                src = print_to_pdf(exe, url, self.paths.work / f"{url_stem(url)}.pdf")
-                event(self.log, "web_print", f"printed the web page to {src}")
+                try:
+                    src = print_to_pdf(exe, url, self.paths.work / f"{url_stem(url)}.pdf")
+                    event(self.log, "web_print", f"printed the web page to {src}")
+                except RuntimeError as exc:
+                    # Same as rerunning with --live; the failure still goes to the log and the report's errors.
+                    event(self.log, "web_print_fallback", f"{exc} Falling back to --live.", level=30)
+                    self.cfg.document.live = True
+                    src = url
+                    print_failure = str(exc)
         else:
             src = Path(raw).expanduser().resolve()
             if not src.is_file():
@@ -201,6 +209,8 @@ class Harness:
             atomic_write_json(self.paths.root / "config.resolved.json", self.cfg.to_dict())
         self.manifest.data["sessions"].append({"started": now_iso(), "resume": self.resume,
                                                "harness_version": __version__})
+        if print_failure:
+            self._record_event("errors", {"type": "web_print_failed", "fallback": "live", "detail": print_failure})
         self.manifest.save()
         if is_url(raw) or not self.cfg.document.open_copy:
             return src

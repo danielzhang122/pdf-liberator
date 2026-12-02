@@ -37,14 +37,23 @@ def is_pdf_link(url: str) -> bool:
         return False
 
 
+PRINT_HINT = "Could not print this page to PDF. Sign in first if it needs a login, then retry with --live."
+
+
 def print_to_pdf(exe: str, url: str, out: Path, timeout: float = 120) -> Path:
     """A web page has no pages, so the browser prints it to a real paginated PDF that is then captured page by page."""
     out = Path(out)
     if out.exists():
         out.unlink()
-    subprocess.run([exe, "--headless", "--disable-gpu", "--no-pdf-header-footer",
-                    f"--print-to-pdf={out}", url],
-                   capture_output=True, timeout=timeout)
+    try:
+        r = subprocess.run([exe, "--headless", "--disable-gpu", "--no-pdf-header-footer",
+                            f"--print-to-pdf={out}", url],
+                           capture_output=True, text=True, errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{PRINT_HINT} (the browser did not finish printing {url} within {timeout:g} s)") from None
     if not out.exists() or out.stat().st_size == 0:
-        raise RuntimeError(f"printing {url} to PDF failed")
+        why = "an empty file" if out.exists() else "no file"
+        tail = " | ".join(ln.strip() for ln in ((r.stderr or "") + (r.stdout or "")).splitlines() if ln.strip())
+        raise RuntimeError(f"{PRINT_HINT} (printing {url} to PDF failed: {why}; browser exit code {r.returncode}"
+                           + (f"; output: {tail[-300:]}" if tail else "") + ")")
     return out
