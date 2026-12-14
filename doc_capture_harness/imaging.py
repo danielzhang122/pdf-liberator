@@ -324,6 +324,18 @@ def full_page_band(img: Image.Image, tolerance: int = 14) -> Optional[tuple[int,
     return None
 
 
+def fitted_page_band(img: Image.Image, tolerance: int = 14) -> Optional[tuple[int, int]]:
+    """A whole page in view: :func:`full_page_band`, or the only page in view filling
+    the full height (how fit-page zoom shows a page that fits the view exactly)."""
+    band = full_page_band(img, tolerance)
+    if band is not None:
+        return band
+    bands = page_bands(img, tolerance) or []
+    if len(bands) == 1 and bands[0][0] <= 1 and bands[0][1] >= img.height - 1:
+        return bands[0]
+    return None
+
+
 def layout_issues(img: Image.Image, tolerance: int = 14) -> list[str]:
     """Fit-page sanity check: more than one page visible (continuous/two-up layout).
 

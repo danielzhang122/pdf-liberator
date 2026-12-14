@@ -262,7 +262,7 @@ These steps depend on the reader. Some cannot be automated reliably, so the prof
 | Step | Why | Automated? |
 |---|---|---|
 | Use **Single Page** layout, not continuous | Each "next page" should show exactly one page, starting at its top | Set once in the reader's *Preferences > Page Display*, which then applies to every document. Checked automatically: if more than one page is visible, or the page is cut off, the document pauses (interactive) or is set aside as `needs_attention` (batch) |
-| Zoom: **fit page** (`fit_page` mode) or **fit width** (`scroll` mode) | Fit page gives one capture per page; fit width gives larger text for OCR | Partly. `prepare_keys` (Acrobat `Ctrl+0`) |
+| Zoom: **fit page** (`fit_page` mode) or **fit width** (`scroll` mode) | Fit page gives one capture per page; fit width gives larger text for OCR | Partly. `prepare_keys` (Acrobat `Ctrl+0`). In Acrobat the page stays at fit page, as large as the window allows: a page that fills the view from top to bottom counts as a whole page, and the harness never zooms out below fit page (it only re-presses `Ctrl+0`) |
 | Close side panels, banners and tool panes that overlap the page | They would be captured or would shrink the page | No (setup checkpoint) |
 | Keep the reader on **one monitor**, ideally maximised | Avoids mixed-DPI rectangles | Checked: a manual checkpoint fires if the document area spans monitors with different scaling or is off-screen |
 | Keep the session **unlocked**, with no screensaver or RDP minimisation | A locked or minimised session renders black frames or nothing | Detected (`all_black_capture`), not fixable |

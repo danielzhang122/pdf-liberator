@@ -26,7 +26,7 @@ from .config import HarnessConfig
 from .errors import (CaptureBlocked, EmergencyStop, FocusLost, HarnessError, ResumeMismatch,
                      UserAbort)
 from .estop import EmergencyStopMonitor
-from .imaging import (changed_fraction, crop_to_page, dhash, full_page_band, hamming, is_all_black, isolated_page_box,
+from .imaging import (changed_fraction, crop_to_page, dhash, fitted_page_band, full_page_band, hamming, is_all_black, isolated_page_box,
                       is_uniform, layout_diagnostics, layout_issues, page_bands, sha256_image,
                       stitch_vertical)
 from .logging_utils import event, setup_logging
@@ -472,7 +472,7 @@ class Harness:
             return img
         tol = self.cfg.capture.crop.canvas_tolerance
         for _ in range(self.cfg.viewer.align_steps):
-            if full_page_band(img, tol) is not None:
+            if fitted_page_band(img, tol) is not None:
                 return img
             bands = page_bands(img, tol)
             if not bands:
@@ -486,7 +486,7 @@ class Harness:
                 action = lambda: self.adapter.scroll_down(1)
             self._with_focus(action)
             img = self._stable(rect).frame
-        if full_page_band(img, tol) is None:
+        if fitted_page_band(img, tol) is None:
             event(self.log, "page_cut_off", "no whole page in view after nudging", level=30)
         return img
 
@@ -527,7 +527,7 @@ class Harness:
                       "kept uncropped and flagged for review", level=30)
             issues = layout_issues(res.frame, tol)
             if single and diag["page_box"] is not None:
-                if full_page_band(res.frame, tol) is not None:
+                if fitted_page_band(res.frame, tol) is not None:
                     return
                 issues = issues or ["page cut off in view"]
             elif not issues:

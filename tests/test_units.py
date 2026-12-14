@@ -349,6 +349,26 @@ def test_full_page_band_none_on_plain_white():
     assert full_page_band(Image.new("RGB", (800, 900), "white")) is None
 
 
+def test_fitted_page_band_accepts_page_filling_view_height():
+    # Acrobat fit page: the page fills the view top to bottom; that is a whole page, not a cut-off one
+    from doc_capture_harness.imaging import fitted_page_band
+    vp = Image.new("RGB", (800, 900), CANVAS)
+    vp.paste(make_page(1, 690, 900), (55, 0))
+    assert fitted_page_band(vp) == (0, 900)
+
+
+def test_fitted_page_band_rejects_two_pages_or_slice_only():
+    from doc_capture_harness.imaging import fitted_page_band
+    vp = Image.new("RGB", (800, 900), CANVAS)
+    vp.paste(make_page(1, 600, 840), (100, 60))     # runs off the bottom only
+    assert fitted_page_band(vp) is None
+
+
+def test_acrobat_never_zooms_out_below_fit_page():
+    from doc_capture_harness.viewers.profiles import PROFILES
+    assert "^-" not in PROFILES["acrobat"]["fit_fallback_keys"]
+
+
 # ----------------------------------------------------------------- the reported Acrobat dark-theme screen
 
 def _acrobat_dark_view(*, flush=True, panel=True, ai_bar=False, second_page=False):

@@ -78,6 +78,9 @@ PROFILES: dict[str, dict] = {
             "alt_next_page": ["{PGDN}"],
         },
         "prepare_keys": ["^0"],            # Ctrl+0: zoom to page level (fit page)
+        # Never zoom out below fit page (Ctrl+minus makes every capture smaller): re-press Ctrl+0 instead.
+        "fit_fallback_keys": ["^0"],
+        "fit_fallback_steps": 1,
         "goto_method": "dialog",
         "goto_dialog_title_re": r"(?i)go to page",
         "navigate_by": "goto",          # page N via Ctrl+Shift+N, not arrow keys
